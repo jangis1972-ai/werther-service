@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>오늘 시간별 기온</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f7f8fb;
+        --panel: #ffffff;
+        --text: #1f2937;
+        --muted: #6b7280;
+        --line: #2563eb;
+        --grid: #d8dee8;
+        --border: #dfe4ec;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family:
+          Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+          "Segoe UI", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      main {
+        width: min(1120px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 32px 0;
+      }
+
+      header {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 20px;
+        margin-bottom: 20px;
+      }
+
+      h1 {
+        margin: 0 0 6px;
+        font-size: clamp(28px, 4vw, 44px);
+        line-height: 1.1;
+        letter-spacing: 0;
+      }
+
+      p {
+        margin: 0;
+        color: var(--muted);
+      }
+
+      button {
+        min-width: 108px;
+        height: 40px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--panel);
+        color: var(--text);
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      button:hover {
+        border-color: #b8c0cc;
+      }
+
+      .chart-panel {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--panel);
+        padding: 20px;
+      }
+
+      .summary {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+
+      .metric {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px;
+      }
+
+      .metric span {
+        display: block;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .metric strong {
+        display: block;
+        margin-top: 6px;
+        font-size: 24px;
+      }
+
+      .chart-wrap {
+        width: 100%;
+        aspect-ratio: 16 / 8;
+        min-height: 360px;
+      }
+
+      svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+
+      .status {
+        margin-top: 12px;
+        min-height: 20px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      @media (max-width: 720px) {
+        header {
+          align-items: start;
+          flex-direction: column;
+        }
+
+        .summary {
+          grid-template-columns: 1fr;
+        }
+
+        .chart-wrap {
+          aspect-ratio: 4 / 3;
+          min-height: 300px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <h1>오늘 시간별 기온</h1>
+          <p>서울 기준 Open-Meteo 예보 데이터를 1시간 간격으로 표시합니다.</p>
+        </div>
+        <button id="refresh" type="button">새로고침</button>
+      </header>
+
+      <section class="chart-panel" aria-label="오늘 시간별 기온 그래프">
+        <div class="summary">
+          <div class="metric">
+            <span>최저 기온</span>
+            <strong id="min-temp">-</strong>
+          </div>
+          <div class="metric">
+            <span>최고 기온</span>
+            <strong id="max-temp">-</strong>
+          </div>
+          <div class="metric">
+            <span>마지막 업데이트</span>
+            <strong id="updated-at">-</strong>
+          </div>
+        </div>
+
+        <div class="chart-wrap">
+          <svg id="chart" role="img" aria-label="오늘 시간별 기온 선 그래프"></svg>
+        </div>
+        <div id="status" class="status" role="status"></div>
+      </section>
+    </main>
+
+    <script>
+      const LATITUDE = 37.5665;
+      const LONGITUDE = 126.978;
+      const TIMEZONE = "Asia/Seoul";
+      const chart = document.querySelector("#chart");
+      const status = document.querySelector("#status");
+      const refresh = document.querySelector("#refresh");
+      const minTemp = document.querySelector("#min-temp");
+      const maxTemp = document.querySelector("#max-temp");
+      const updatedAt = document.querySelector("#updated-at");
+
+      function formatHour(value) {
+        return new Intl.DateTimeFormat("ko-KR", {
+          hour: "2-digit",
+          hour12: false,
+          timeZone: TIMEZONE,
+        }).format(new Date(value));
+      }
+
+      function createSvgElement(name, attributes = {}) {
+        const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+        Object.entries(attributes).forEach(([key, value]) => {
+          element.setAttribute(key, value);
+        });
+        return element;
+      }
+
+      function drawChart(times, temperatures) {
+        chart.replaceChildren();
+
+        const width = 1000;
+        const height = 500;
+        const padding = { top: 28, right: 28, bottom: 64, left: 64 };
+        const plotWidth = width - padding.left - padding.right;
+        const plotHeight = height - padding.top - padding.bottom;
+        const min = Math.floor(Math.min(...temperatures) - 1);
+        const max = Math.ceil(Math.max(...temperatures) + 1);
+        const range = max - min || 1;
+
+        chart.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+        for (let i = 0; i <= 4; i += 1) {
+          const y = padding.top + (plotHeight / 4) * i;
+          const value = max - (range / 4) * i;
+          chart.appendChild(
+            createSvgElement("line", {
+              x1: padding.left,
+              y1: y,
+              x2: width - padding.right,
+              y2: y,
+              stroke: "var(--grid)",
+              "stroke-dasharray": "5 5",
+            }),
+          );
+          const label = createSvgElement("text", {
+            x: padding.left - 12,
+            y: y + 5,
+            "text-anchor": "end",
+            fill: "var(--muted)",
+            "font-size": "14",
+          });
+          label.textContent = `${value.toFixed(0)}°C`;
+          chart.appendChild(label);
+        }
+
+        const points = temperatures.map((temperature, index) => {
+          const x = padding.left + (plotWidth / (temperatures.length - 1)) * index;
+          const y = padding.top + ((max - temperature) / range) * plotHeight;
+          return { x, y, temperature, time: times[index] };
+        });
+
+        const path = createSvgElement("path", {
+          d: points
+            .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`)
+            .join(" "),
+          fill: "none",
+          stroke: "var(--line)",
+          "stroke-width": "4",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        });
+        chart.appendChild(path);
+
+        points.forEach((point, index) => {
+          if (index % 3 === 0 || index === points.length - 1) {
+            const label = createSvgElement("text", {
+              x: point.x,
+              y: height - 30,
+              "text-anchor": "middle",
+              fill: "var(--muted)",
+              "font-size": "14",
+            });
+            label.textContent = formatHour(point.time);
+            chart.appendChild(label);
+          }
+
+          const circle = createSvgElement("circle", {
+            cx: point.x,
+            cy: point.y,
+            r: "5",
+            fill: "var(--line)",
+          });
+          const title = createSvgElement("title");
+          title.textContent = `${formatHour(point.time)}시 ${point.temperature}°C`;
+          circle.appendChild(title);
+          chart.appendChild(circle);
+        });
+
+        chart.appendChild(
+          createSvgElement("line", {
+            x1: padding.left,
+            y1: height - padding.bottom,
+            x2: width - padding.right,
+            y2: height - padding.bottom,
+            stroke: "#9aa4b2",
+          }),
+        );
+        chart.appendChild(
+          createSvgElement("line", {
+            x1: padding.left,
+            y1: padding.top,
+            x2: padding.left,
+            y2: height - padding.bottom,
+            stroke: "#9aa4b2",
+          }),
+        );
+      }
+
+      async function loadWeather() {
+        refresh.disabled = true;
+        status.textContent = "날씨 데이터를 불러오는 중입니다.";
+
+        const params = new URLSearchParams({
+          latitude: LATITUDE,
+          longitude: LONGITUDE,
+          hourly: "temperature_2m",
+          forecast_days: "1",
+          timezone: TIMEZONE,
+        });
+
+        try {
+          const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
+          if (!response.ok) {
+            throw new Error(`Open-Meteo API error: ${response.status}`);
+          }
+
+          const data = await response.json();
+          const times = data.hourly.time;
+          const temperatures = data.hourly.temperature_2m;
+
+          drawChart(times, temperatures);
+          minTemp.textContent = `${Math.min(...temperatures).toFixed(1)}°C`;
+          maxTemp.textContent = `${Math.max(...temperatures).toFixed(1)}°C`;
+          updatedAt.textContent = new Intl.DateTimeFormat("ko-KR", {
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: false,
+          }).format(new Date());
+          status.textContent = "Open-Meteo에서 최신 예보를 불러왔습니다.";
+        } catch (error) {
+          status.textContent = "날씨 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해주세요.";
+          console.error(error);
+        } finally {
+          refresh.disabled = false;
+        }
+      }
+
+      refresh.addEventListener("click", loadWeather);
+      loadWeather();
+    </script>
+  </body>
+</html>
